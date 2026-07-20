@@ -1,6 +1,6 @@
 # Job Processing Service — Design & Delivery Record
 
-**Status: ✓ Delivered** · Java 21 · Spring Boot 3.5.16 · PostgreSQL 16 · Lombok · Micrometer Tracing · **28/28 tests green**
+**Status: ✓ Delivered** · Java 21 · Spring Boot 3.5.16 · PostgreSQL 16 · Lombok · Micrometer Tracing · **39/39 tests green**
 
 Design document and change log for the service: what it does, why it is built this way,
 and what was verified.
@@ -61,6 +61,7 @@ hardest requirement is actually solved.
 | 13 | [Post-delivery: bounded parallel batch processing](#13-post-delivery-bounded-parallel-batch-processing) |
 | 14 | [Running it: Maven or Docker](#14-running-it-maven-or-docker) |
 | 15 | [Package layout & the Common Closure Principle](#15-package-layout--the-common-closure-principle) |
+| 16 | [Test suite review](#16-test-suite-review) |
 
 Sections 1–8 describe the original delivery; 9–13 are later passes, each recorded with what changed
 and why; 14 is how to run it.
@@ -305,9 +306,10 @@ src/main/java/com/example/jobservice/
 
 src/test/resources/application.yml             scheduler disabled, backoff zeroed for determinism
 src/test/java/com/example/jobservice/
-  JobStatusTest.java              3 tests · transition rules, pure unit test, no DB
-  JobControllerIT.java            8 tests · create / get / 404 / list + pagination / correlation-id
-                                            / unsupported type rejected / every registered type accepted
+  JobStatusTest.java              2 tests · exhaustive transition table, pure unit test, no DB
+  web/CorrelationIdFilterTest.java  9 tests · header-injection defence, no Spring context
+  JobControllerIT.java           11 tests · create / get / 404 / list + pagination / correlation-id
+                                            / unsupported type / each registered type / JSON contract
   JobProcessingServiceIT.java     6 tests · success · retry increment · FAILED at max retries · backoff
                                             gate · per-type routing · permanent failure
   StaleJobReaperIT.java           2 tests · reclaims stale · leaves fresh claims alone
@@ -385,8 +387,8 @@ been a bug shipped behind a green build.
 
 ## 8. Verification
 
-> ✅ **`./mvnw verify` → BUILD SUCCESS · 28/28 tests passing**
-> Surefire 10 (unit, no Docker) + Failsafe 18 (integration, against a real Postgres 16 container).
+> ✅ **`./mvnw verify` → BUILD SUCCESS · 39/39 tests passing**
+> Surefire 18 (unit, no Docker) + Failsafe 21 (integration, against a real Postgres 16 container).
 > Counts as of the latest pass — sections 11 and 12 record how the suite grew.
 
 ### The acceptance gate
@@ -744,6 +746,62 @@ a type" is a coherent part of its API rather than a leaked internal.
 
 The rule applied throughout: split when a package buys a **named extension point** or removes a
 class of mistake — not merely because classes are related.
+
+---
+
+## 16. Test suite review
+
+A pass over every test against a written testing standard, rather than against whatever felt
+sufficient when each was added.
+
+### Fixed
+
+| Test | Problem | Change |
+|---|---|---|
+| `listJobs_filtersByStatusAndPaginates` | Asserted `totalElements >= 3`. The base class truncates before every test, so the count is exactly 3 — a loose bound would stay green precisely when isolation broke, hiding the bug truncation exists to prevent | Tightened to `isEqualTo(3)`, plus `totalPages` |
+| `createJob_acceptsEveryRegisteredType` | Looped over three types inside one test: the first failure hid the rest, and the report named the test, not the type | `@ParameterizedTest` — three independently reported cases |
+| `correlationId_generatedWhenMissingOrUnsafe` | Asserted two unrelated behaviours in one test | Split; the charset half moved to a unit test that can express hostile input |
+| `JobStatusTest` | Two of three tests hand-listed pairs. Adding a `JobStatus` would leave its transitions unverified while the suite stayed green | Replaced with an exhaustive table over every from/to pair; a new status fails a completeness assertion until its row is added. 3 tests → 2, strictly stronger |
+
+### Added
+
+- **`CorrelationIdFilterTest`** (9, no Spring) — the filter guards against response-splitting, and
+  that branch is unreachable from an integration test because an HTTP client will not transmit a
+  header containing CR/LF. As a unit test the hostile inputs are expressible: CR/LF injection,
+  `Set-Cookie` smuggling, over-length values, empty. Also asserts the id is cleared from MDC after
+  the chain, since Tomcat reuses request threads.
+- **`jobResponse_exposesExactlyItsPublicFields`** — every other test deserialises into
+  `JobResponse`, so renaming a field renames both sides at once and stays green while breaking every
+  client. This pins the wire format, and fails if an internal column such as `lockedBy` or `version`
+  ever leaks into the response.
+
+### The new tests were checked for teeth
+
+Assertions that cannot fail are worse than no assertions, so both additions were verified by
+mutation rather than trusted: relaxing `SAFE_ID` to `Pattern.compile(".*")` and adding a `version`
+field to `JobResponse` each turned the build red, and the mutations were reverted.
+
+### Considered and not adopted
+
+| Technique | Verdict |
+|---|---|
+| Consumer-driven contract tests (Pact) | Not applicable — the service makes no outbound calls, so there is no provider to contract with. The API's wire format is pinned directly instead |
+| Property-based testing (jqwik) | The one algorithmic invariant is a 4-value enum's transition table. Exhaustive enumeration is *strictly stronger* than random generation there: complete, deterministic, no dependency |
+| Snapshot testing | Java lacks first-class inline snapshots; a targeted assertion on the JSON key set gives the same protection without a new dependency or a review ritual for regenerated files |
+
+### Known gaps, recorded rather than papered over
+
+- **`Job`'s state transitions have no unit test, and cannot get one as written.** The entity offers
+  no legitimate path into `PROCESSING` — the claim query sets that column in SQL, bypassing the
+  entity — so `recordFailure` and `markCompleted` are only reachable from the PROCESSING state via
+  an integration test. Adding a `markProcessing()` purely so tests could call it would be production
+  code existing for tests; the behaviour is covered by `JobProcessingServiceIT` instead.
+- **`Job.recordFailure` mutates before it validates**: `retryCount++` and `errorMessage` are
+  assigned before `requireTransition` can reject the change, leaving a dirty in-memory entity if it
+  throws. Harmless today because the surrounding `REQUIRES_NEW` transaction rolls back, but the safer
+  order is validate-then-mutate.
+- **Graceful shutdown of the job executor** is configured but untested (see section 13).
+- **No CI pipeline exists**, so nothing enforces the suite or detects flakiness across runs.
 
 ---
 

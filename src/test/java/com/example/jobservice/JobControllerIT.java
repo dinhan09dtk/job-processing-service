@@ -4,9 +4,12 @@ import com.example.jobservice.support.AbstractPostgresIT;
 import com.example.jobservice.web.dto.CreateJobRequest;
 import com.example.jobservice.web.dto.JobResponse;
 import com.example.jobservice.web.dto.PageResponse;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
@@ -78,7 +81,10 @@ class JobControllerIT extends AbstractPostgresIT {
         assertThat(page).isNotNull();
         assertThat(page.content()).hasSize(2);
         assertThat(page.size()).isEqualTo(2);
-        assertThat(page.totalElements()).isGreaterThanOrEqualTo(3);
+        // Exactly 3: AbstractPostgresIT truncates before each test, so a looser bound here would
+        // hide precisely the leakage that truncation exists to prevent.
+        assertThat(page.totalElements()).isEqualTo(3);
+        assertThat(page.totalPages()).isEqualTo(2);
         assertThat(page.content()).allSatisfy(job -> assertThat(job.status()).isEqualTo("PENDING"));
     }
 
@@ -96,16 +102,15 @@ class JobControllerIT extends AbstractPostgresIT {
                 .contains("EMAIL", "REPORT", "SMS");
     }
 
-    @Test
-    void createJob_acceptsEveryRegisteredType() {
-        for (String type : new String[]{"EMAIL", "SMS", "REPORT"}) {
-            ResponseEntity<JobResponse> response = restTemplate.postForEntity(
-                    "/api/jobs", new CreateJobRequest(type, payload("k", "v")), JobResponse.class);
+    @ParameterizedTest(name = "accepts job type {0}")
+    @ValueSource(strings = {"EMAIL", "SMS", "REPORT"})
+    void createJob_acceptsEveryRegisteredType(String type) {
+        ResponseEntity<JobResponse> response = restTemplate.postForEntity(
+                "/api/jobs", new CreateJobRequest(type, payload("k", "v")), JobResponse.class);
 
-            assertThat(response.getStatusCode()).as("type %s", type).isEqualTo(HttpStatus.CREATED);
-            assertThat(response.getBody()).isNotNull();
-            assertThat(response.getBody().type()).isEqualTo(type);
-        }
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().type()).isEqualTo(type);
     }
 
     @Test
@@ -120,17 +125,26 @@ class JobControllerIT extends AbstractPostgresIT {
     }
 
     @Test
-    void correlationId_generatedWhenMissingOrUnsafe() {
-        ResponseEntity<String> withoutHeader = restTemplate.getForEntity("/api/jobs", String.class);
-        assertThat(withoutHeader.getHeaders().getFirst("X-Correlation-Id")).isNotBlank();
+    void correlationId_generatedWhenCallerSendsNone() {
+        ResponseEntity<String> response = restTemplate.getForEntity("/api/jobs", String.class);
 
-        HttpHeaders headers = new HttpHeaders();
-        headers.set("X-Correlation-Id", "not safe with spaces");
-        ResponseEntity<String> withUnsafeHeader = restTemplate.exchange(
-                "/api/jobs", HttpMethod.GET, new HttpEntity<>(headers), String.class);
-        assertThat(withUnsafeHeader.getHeaders().getFirst("X-Correlation-Id"))
-                .isNotBlank()
-                .isNotEqualTo("not safe with spaces");
+        assertThat(response.getHeaders().getFirst("X-Correlation-Id")).isNotBlank();
+    }
+
+    /**
+     * Pins the wire format. Every other test here deserialises into {@link JobResponse}, so renaming
+     * a field would rename both sides at once and stay green while breaking every real client. This
+     * also fails if an internal column such as lockedBy or version ever leaks into the response.
+     */
+    @Test
+    void jobResponse_exposesExactlyItsPublicFields() throws Exception {
+        JobResponse created = createJob("EMAIL", payload("recipient", "a@b.com"));
+
+        ResponseEntity<String> raw = restTemplate.getForEntity("/api/jobs/" + created.id(), String.class);
+
+        JsonNode json = objectMapper.readTree(raw.getBody());
+        assertThat(json.fieldNames()).toIterable().containsExactlyInAnyOrder(
+                "id", "type", "payload", "status", "createdAt", "updatedAt", "retryCount", "errorMessage");
     }
 
     private JobResponse createJob(String type, ObjectNode payload) {

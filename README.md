@@ -258,8 +258,9 @@ one-dependency change.
 
 | Class | Covers |
 |---|---|
-| `JobStatusTest` | Status transition rules (pure unit test) |
-| `JobControllerIT` | Create, get, 404, list-by-status + pagination, correlation-id echo/generation, unsupported type rejected, every registered type accepted |
+| `JobStatusTest` | Exhaustive status transition table — a new status fails a completeness check until its row is added (pure unit test) |
+| `CorrelationIdFilterTest` | Header-injection defence: CR/LF and other hostile ids are replaced, not echoed. A unit test because an HTTP client will not transmit such a header (pure unit test) |
+| `JobControllerIT` | Create, get, 404, list-by-status + pagination, correlation-id echo/generation, unsupported type rejected, every registered type accepted, and a JSON contract test pinning the response field names |
 | `JobProcessingServiceIT` | Successful processing, retry + `retryCount`, `FAILED` after max retries (and no further reclaim), backoff gate, per-type routing, permanent failure |
 | `JobProcessorRegistryTest` | Registry lookup, and refusing to start on a duplicate or blank `jobType()` (pure unit test) |
 | `JobExecutionExecutorConfigTest` | Pool sizing and the parallelism-vs-connection-pool guard (pure unit test) |
