@@ -1,0 +1,11 @@
+target/
+.git/
+.gitignore
+.idea/
+.claude/
+*.md
+*.html
+*.pdf
+compose.yaml
+Dockerfile
+.dockerignore

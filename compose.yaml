@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: jobservice
+      POSTGRES_USER: jobservice
+      POSTGRES_PASSWORD: jobservice
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobservice -d jobservice"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Behind a profile on purpose: `./mvnw spring-boot:run` hands this file to
+  # spring-boot-docker-compose, which starts every *profile-less* service. Without the profile it
+  # would boot a second copy of the app in a container and fight the local one for port 8080.
+  # Start the full stack with:  docker compose --profile app up --build
+  app:
+    profiles: ["app"]
+    build: .
+    image: job-service:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/jobservice
+      SPRING_DATASOURCE_USERNAME: jobservice
+      SPRING_DATASOURCE_PASSWORD: jobservice
+      # The app is already inside the stack; it must not try to manage Compose itself.
+      SPRING_DOCKER_COMPOSE_ENABLED: "false"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s

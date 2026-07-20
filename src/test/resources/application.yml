@@ -1,0 +1,30 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  docker:
+    compose:
+      enabled: false
+
+job:
+  processing:
+    max-retry-count: 3
+    # Deliberately below the production 100: ConcurrentProcessingIT needs a batch smaller than the
+    # seeded job count so concurrent callers actually contend over partial batches.
+    batch-size: 20
+    parallelism: 4
+    retry-backoff-base-seconds: 0
+    processing-timeout-seconds: 300
+    scheduler:
+      enabled: false
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{traceId:-},%X{spanId:-}] [cid:%X{correlationId:-}] [%X{workerId:-}] [%X{jobId:-}] %logger{36} - %msg%n"

@@ -1,0 +1,62 @@
+spring:
+  application:
+    name: job-service
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/jobservice}
+    username: ${SPRING_DATASOURCE_USERNAME:jobservice}
+    password: ${SPRING_DATASOURCE_PASSWORD:jobservice}
+    hikari:
+      maximum-pool-size: 10
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  docker:
+    compose:
+      enabled: true
+      file: compose.yaml
+      lifecycle-management: start_and_stop
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+  tracing:
+    sampling:
+      probability: 1.0
+
+job:
+  processing:
+    max-retry-count: 3
+    batch-size: 100
+    parallelism: 4
+    retry-backoff-base-seconds: 30
+    processing-timeout-seconds: 300
+    scheduler:
+      enabled: true
+      fixed-delay-ms: 5000
+      initial-delay-ms: 5000
+      reaper-fixed-delay-ms: 60000
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{traceId:-},%X{spanId:-}] [cid:%X{correlationId:-}] [%X{workerId:-}] [%X{jobId:-}] %logger{36} - %msg%n"
